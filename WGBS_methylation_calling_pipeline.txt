@@ -1,0 +1,98 @@
+# Whole-genome bisulfite sequencing (WGBS) methylation processing workflow
+# Input: trimmed paired-end bisulfite sequencing reads and a reference genome.
+# Output: deduplicated alignments and cytosine methylation reports.
+# Tools: Bismark, Bowtie2, SAMtools, Bash and SLURM.
+# Run each section as a separate SLURM job script; the shebang must be its first line.
+# Prepare sample lists, output directories, reference indexes and software environments.
+
+# ----------------------------------------------------------------------
+# Step 01: Bisulfite read alignment with Bismark
+# Align trimmed paired-end bisulfite sequencing reads to a prepared reference genome.
+# Use sample-specific read groups and allow one mismatch in the seed (-N 1).
+# The --multicore and -p options control parallel Bismark instances and alignment threads.
+# ----------------------------------------------------------------------
+#!/bin/bash
+#SBATCH --ntasks-per-node=2
+#SBATCH -N 2
+#SBATCH -o outputfile_bismark
+#SBATCH -e errorfile_bismark
+#SBATCH -t 960:00:00
+#SBATCH -J bismark
+#SBATCH -p CLUSTER
+
+cd /data/ziyu/WGBS_ncbi
+
+index=`expr ${SLURM_ARRAY_TASK_ID} - 1`
+readarray -t list<./list
+samp=${list[$index]}
+
+bismark --multicore 2 -o ./bismark/ -N 1 -p 2 --rg_tag --rg_id ${samp} --rg_sample ${samp} --genome_folder /data/ziyu/WGBS_ncbi/genome/ -1 ./trim/${samp}_1_val_1.fq.gz -2 ./trim/${samp}_2_val_2.fq.gz
+
+# ----------------------------------------------------------------------
+# Step 02: Duplicate removal
+# Remove duplicate paired-end alignments using deduplicate_bismark to reduce potential PCR amplification bias.
+# The -p option specifies paired-end data, and -o sets the output basename.
+# ----------------------------------------------------------------------
+#!/bin/bash
+#SBATCH --ntasks-per-node=1
+#SBATCH -N 1
+#SBATCH -o outputfile_dedup
+#SBATCH -e errorfile_dedup
+#SBATCH -t 24:00:00
+#SBATCH -J deduplicate
+#SBATCH -p CLUSTER
+
+cd /data/ziyu/WGBS_ncbi
+
+index=`expr ${SLURM_ARRAY_TASK_ID} - 1`
+readarray -t list<./list
+samp=${list[$index]}
+
+deduplicate_bismark -p -o ${samp} --output_dir ./dedup/ --bam ./bismark/${samp}_1_val_1_bismark_bt2_pe.bam
+
+# ----------------------------------------------------------------------
+# Step 03: Coordinate sorting
+# Sort deduplicated BAM alignments by genomic coordinate using SAMtools.
+# Store the sorted BAM files in the bissnp/sorted_bam directory for potential downstream analysis.
+# ----------------------------------------------------------------------
+#!/bin/bash
+#SBATCH --ntasks-per-node=1
+#SBATCH -N 1
+#SBATCH -o outputfile_bam_sort
+#SBATCH -e errorfile_bam_sort
+#SBATCH -t 24:00:00
+#SBATCH -J sort_coordinate
+#SBATCH -p CLUSTER
+
+cd /data/ziyu/WGBS_ncbi
+
+index=`expr ${SLURM_ARRAY_TASK_ID} - 1`
+readarray -t list<./list
+samp=${list[$index]}
+
+samtools sort -O bam ./dedup/${samp}.deduplicated.bam -o ./bissnp/sorted_bam/${samp}.bam
+
+# ----------------------------------------------------------------------
+# Step 04: Methylation extraction
+# Extract cytosine methylation calls from deduplicated paired-end alignments.
+# --no_overlap avoids double counting overlapping mates; --comprehensive combines strand-specific outputs.
+# --merge_non_CpG merges CHG and CHH contexts in the non-CpG extraction output.
+# --bedGraph and --cytosine_report generate methylation coverage and cytosine-level reports.
+# --buffer_size 10G sets the sorting buffer size; --multicore 2 enables parallel extraction.
+# ----------------------------------------------------------------------
+#!/bin/bash
+#SBATCH --ntasks-per-node=2
+#SBATCH -N 1
+#SBATCH -o outputfile_extract
+#SBATCH -e errorfile_extract
+#SBATCH -t 48:00:00
+#SBATCH -J extract
+#SBATCH -p CLUSTER
+
+cd /data/ziyu/WGBS_ncbi
+
+index=`expr ${SLURM_ARRAY_TASK_ID} - 1`
+readarray -t list<./list
+samp=${list[$index]}
+
+bismark_methylation_extractor -p --multicore 2 -o ./extractor/ --no_overlap --comprehensive --merge_non_CpG --bedGraph --buffer_size 10G --cytosine_report --genome_folder ./genome/ ./dedup/${samp}.deduplicated.bam
