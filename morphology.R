@@ -4,7 +4,7 @@ library(ggplot2)
 library(car)
 library(RRPP)
                           
-fishdata <- readland.tps("D:/yzy/fish_morphology/test.tps", specID = "ID")
+fishdata <- readland.tps("/Users/yangziyu/Desktop/Urban Parallel Adaptation/morphology/test.tps", specID = "ID")
 fishgpa <- gpagen(fishdata)
 plot(fishdata)
 plot(fishgpa)
@@ -67,13 +67,13 @@ two.d.array$rivers=Rivers
 last29 <- two.d.array[(nrow(two.d.array)-28):nrow(two.d.array), ]
 first30 <- two.d.array[1:30, ]
 two.d.array <- rbind(last29, first30)
-two.d.array$habitat=Habitat
+# two.d.array$habitat=Habitat
 
 ggplot(two.d.array, aes(x = Habitat, y = DVS, fill = Habitat)) + 
   geom_boxplot(color = "black", width = .5) + 
   theme_classic() + 
   theme(axis.title.y = element_blank()) + 
-  scale_fill_manual(values = c("red", "green")) + 
+  scale_fill_manual(values = c("white", "white")) + 
   ylab("DVS") + 
   theme(axis.text.x = element_text(hjust = 0.5)) + 
   theme(plot.title = element_text(size = 20, hjust = 0.5)) +
@@ -85,8 +85,10 @@ ggplot(two.d.array, aes(x = Habitat, y = DVS, fill = Habitat)) +
   theme(plot.margin = margin(t = 1, r = 5, b = 1, l = 1, unit = "cm"))
 
 ## test the difference between groups. BE CAREFUL if your data are paired or not!!!
-diff_morph <- wilcox.test(two.d.array$DVS[1:30], two.d.array$DVS[31:60], paired=T)
+diff_morph <- wilcox.test(two.d.array$DVS[1:30], two.d.array$DVS[31:59], paired=FALSE)
 print(diff_morph)
+#data:  two.d.array$DVS[1:30] and two.d.array$DVS[31:59]
+#W = 234, p-value = 0.001978
 
 ## Visualize fish shape along PCA
 meanshape <- mshape(fishgpa$coords, na.action = 1)
@@ -115,7 +117,7 @@ ggplot(two.d.array_river1, aes(x = habitat, y = DVS, fill = habitat)) +
   geom_boxplot(color = "black", width = .5) + 
   theme_classic() + 
   theme(axis.title.y = element_blank()) + 
-  scale_fill_manual(values = c("red", "green")) + 
+  scale_fill_manual(values = c("#9805c6", "#fc5fef")) + 
   ylab("DVS") + 
   theme(axis.text.x = element_text(hjust = 0.5)) + 
   theme(plot.title = element_text(size = 20, hjust = 0.5)) +
@@ -125,8 +127,10 @@ ggplot(two.d.array_river1, aes(x = habitat, y = DVS, fill = habitat)) +
   theme(axis.title.x = element_text(vjust = -2)) + 
   theme(legend.position = "bottom") + 
   theme(plot.margin = margin(t = 1, r = 5, b = 1, l = 1, unit = "cm"))
-diff_morph1 <- wilcox.test(two.d.array_river1$DVS[1:10], two.d.array_river1$DVS[11:20], paired=T)
+diff_morph1 <- wilcox.test(two.d.array_river1$DVS[1:10], two.d.array_river1$DVS[11:20], paired=F)
 print(diff_morph1)
+#data:  two.d.array_river1$DVS[1:10] and two.d.array_river1$DVS[11:20]
+#W = 12, p-value = 0.002879
 
 ## River Minhang
 two.d.array_river2 <- two.d.array[two.d.array$river == "river2", ]
@@ -135,7 +139,7 @@ ggplot(two.d.array_river2, aes(x = habitat, y = DVS, fill = habitat)) +
   geom_boxplot(color = "black", width = .5) + 
   theme_classic() + 
   theme(axis.title.y = element_blank()) + 
-  scale_fill_manual(values = c("red", "green")) + 
+  scale_fill_manual(values = c("red", "#feb9ca")) + 
   ylab("DVS") + 
   theme(axis.text.x = element_text(hjust = 0.5)) + 
   theme(plot.title = element_text(size = 20, hjust = 0.5)) +
@@ -145,8 +149,10 @@ ggplot(two.d.array_river2, aes(x = habitat, y = DVS, fill = habitat)) +
   theme(axis.title.x = element_text(vjust = -2)) + 
   theme(legend.position = "bottom") + 
   theme(plot.margin = margin(t = 1, r = 5, b = 1, l = 1, unit = "cm"))
-diff_morph2 <- wilcox.test(two.d.array_river2$DVS[1:10], two.d.array_river2$DVS[11:20], paired=T)
+diff_morph2 <- wilcox.test(two.d.array_river2$DVS[1:9], two.d.array_river2$DVS[10:19], paired=F)
 print(diff_morph2)
+#data:  two.d.array_river2$DVS[1:9] and two.d.array_river2$DVS[10:19]
+#W = 22, p-value = 0.06525
 
 ## River Yangpu
 two.d.array_river3 <- two.d.array[two.d.array$river == "river3", ]
@@ -155,7 +161,7 @@ ggplot(two.d.array_river3, aes(x = habitat, y = DVS, fill = habitat)) +
   geom_boxplot(color = "black", width = .5) + 
   theme_classic() + 
   theme(axis.title.y = element_blank()) + 
-  scale_fill_manual(values = c("red", "green")) + 
+  scale_fill_manual(values = c("#f46810", "#fbbf32")) + 
   ylab("DVS") + 
   theme(axis.text.x = element_text(hjust = 0.5)) + 
   theme(plot.title = element_text(size = 20, hjust = 0.5)) +
@@ -165,8 +171,10 @@ ggplot(two.d.array_river3, aes(x = habitat, y = DVS, fill = habitat)) +
   theme(axis.title.x = element_text(vjust = -2)) + 
   theme(legend.position = "bottom") + 
   theme(plot.margin = margin(t = 1, r = 5, b = 1, l = 1, unit = "cm"))
-diff_morph3 <- wilcox.test(two.d.array_river1$DVS[1:10], two.d.array_river1$DVS[11:20], paired=T)
+diff_morph3 <- wilcox.test(two.d.array_river1$DVS[1:10], two.d.array_river1$DVS[11:20], paired=F)
 print(diff_morph3)
+#data:  two.d.array_river1$DVS[1:10] and two.d.array_river1$DVS[11:20]
+#W = 12, p-value = 0.002879
 
 ## Visualize fish shape along PCA in different rivers
 ## River Pudong 
