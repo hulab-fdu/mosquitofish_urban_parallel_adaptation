@@ -1,0 +1,128 @@
+# Whole-genome sequencing (WGS) variant processing workflow
+# Input: trimmed paired-end reads and a reference genome.
+# Output: quality-filtered, LD-pruned variants.
+# Tools: BWA, Picard, SAMtools, GATK, VCFtools, PLINK, Bash and SLURM.
+# Run each section separately in the appropriate working directory.
+# Sections generating .sh files do not execute those files automatically.
+# Prepare sample lists, output directories, reference indexes and software
+
+# ----------------------------------------------------------------------
+# Step 01: Read alignment with BWA-MEM
+# Align paired-end, trimmed reads to the reference genome using eight threads. Add sample-specific read-group information for downstream variant calling; -M marks shorter split hits as secondary. 
+# ----------------------------------------------------------------------
+#!/bin/bash
+#SBATCH --ntasks-per-node=8
+#SBATCH -N 1
+#SBATCH -o outputfile_bwa
+#SBATCH -e errorfile_bwa
+#SBATCH -t 100:00:00
+#SBATCH -J bwa_bam
+#SBATCH -p CLUSTER
+cd /data/ziyu/WGS_ncbi
+index=`expr ${SLURM_ARRAY_TASK_ID} - 1`
+readarray -t list<./list
+samp=${list[$index]}
+bwa mem -t 8 -M -R "@RG\tID:${samp}\tPL:BGI\tLB:${samp}\tSM:${samp}" ./genome/GCF_019740435.1_SWU_Gaff_1.0_genomic.fa ./trim/${samp}_1_val_1.fq.gz ./trim/${samp}_2_val_2.fq.gz > ./bwa/${samp}.bam 2>./bwa/${samp}.bwamem.log
+
+# ----------------------------------------------------------------------
+# Step 02: Coordinate sorting
+# Generate Picard SortSam commands for each sample to sort alignments by genomic coordinate, as required for indexing and downstream analysis. 
+# ----------------------------------------------------------------------
+for i in $(cat ./list) ;do
+echo "picard SortSam -Xmx128g VALIDATION_STRINGENCY=LENIENT I=./bwa/${i}.bam \
+O=./bam_sorted/${i}.sorted.bam SORT_ORDER=coordinate \
+TMP_DIR=./tmpdir"
+done > picard.sh
+
+# ----------------------------------------------------------------------
+# Step 03: Duplicate marking
+# Generate Picard MarkDuplicates commands to identify and flag duplicate reads and record duplication metrics. Duplicate reads are marked, not physically removed, under the default settings.
+# ----------------------------------------------------------------------
+for i in $(cat ./list) ;do
+echo "picard MarkDuplicates -Xmx128g MAX_FILE_HANDLES_FOR_READ_ENDS_MAP=2048 VALIDATION_STRINGENCY=LENIENT INPUT=./bam_sorted/${i}.sorted.bam OUTPUT=./dedup/${i}.sorted.dedup.bam METRICS_FILE=./dedup/${i}.sorted.dedup.metrics"
+done > dedup.sh
+
+# ----------------------------------------------------------------------
+# Step 04: BAM indexing
+# Create an index for each coordinate-sorted, duplicate-marked BAM using SAMtools, enabling efficient regional access. 
+# ----------------------------------------------------------------------
+#!/bin/bash
+#SBATCH --ntasks-per-node=1
+#SBATCH -N 1
+#SBATCH -o outputfile_index
+#SBATCH -e errorfile_index
+#SBATCH -t 24:00:00
+#SBATCH -J index
+#SBATCH -p CLUSTER
+cd /data/ziyu/WGS_ncbi/dedup
+index=`expr ${SLURM_ARRAY_TASK_ID} - 1`
+readarray -t list<./list
+samp=${list[$index]}
+samtools index ${samp}.sorted.dedup.bam
+
+# ----------------------------------------------------------------------
+# Step 05: Per-sample variant calling
+# Generate GATK HaplotypeCaller commands in GVCF mode for diploid samples. This records variant and reference-confidence information for subsequent joint genotyping. Limit the number of alternate alleles to two.
+# ----------------------------------------------------------------------
+for i in $(cat ./list) ;do
+echo "gatk --java-options '-Xmx32g' HaplotypeCaller -R ./genome/GCF_019740435.1_SWU_Gaff_1.0_genomic.fa \
+-I ./dedup/${i}.sorted.dedup.bam \
+-O ./gatk/${i}.g.vcf.gz --max-alternate-alleles 2 --sample-ploidy 2 \
+-ERC GVCF --tmp-dir ./tmpdir"
+done > gatk.sh
+
+# ----------------------------------------------------------------------
+# Step 06: Combine sample GVCFs
+# Combine individual GVCFs into a cohort-level GVCF using GATK CombineGVCFs. 
+# ----------------------------------------------------------------------
+echo "gatk --java-options '-Xmx128g' CombineGVCFs -R ./genome/GCF_019740435.1_SWU_Gaff_1.0_genomic.fa --variant ./gatk/gvcf.list -O ./gatk/cohort_all.g.vcf.gz" > combineVCFs.sh
+
+# ----------------------------------------------------------------------
+# Step 07: Joint genotyping
+# Use GATK GenotypeGVCFs to jointly genotype the cohort and produce a raw multisample VCF, with a minimum calling confidence of 20.
+# ----------------------------------------------------------------------
+echo "gatk --java-options "-Xmx128g" GenotypeGVCFs --tmp-dir ./tmpdir -R ./genome/GCF_019740435.1_SWU_Gaff_1.0_genomic.fa -V ./gatk/cohort_all.g.vcf.gz -O ./gatk/all_raw.vcf.gz -stand-call-conf 20.0" > genotypeVCFs.sh
+
+# ----------------------------------------------------------------------
+# Step 08: GATK hard filtering
+# Flag variants failing any of the specified thresholds for mapping quality (MQ), strand bias (SOR and FS), quality by depth (QD), mapping-quality rank sum (MQRankSum), or read-position rank sum (ReadPosRankSum). This labels records rather than deleting them.
+# ----------------------------------------------------------------------
+#!/bin/bash
+#SBATCH --ntasks-per-node=1
+#SBATCH -N 1
+#SBATCH -o outputfile_gatk_filt
+#SBATCH -e errorfile_gatk_filt
+#SBATCH -t 96:00:00
+#SBATCH -J gatk_filt
+#SBATCH -p normal
+cd /data/ziyu/WGS
+# gatk best practice
+gatk --java-options "-Xmx128g" VariantFiltration -R /data/ziyu/Part_1/WGS_ncbi/genome/GCF_019740435.1_SWU_Gaff_1.0_genomic.fa -V /data/ziyu/Part_1/WGS_ncbi/SNPs/all_raw.vcf.gz -O /data/ziyu/Part_1/WGS_ncbi/SNPs/all_raw_gatkfilter.vcf.gz --filter-name "my_filter" --filter-expression "MQ < 40.0 || SOR > 3.0 || QD < 2.0 || FS > 60.0 || MQRankSum < -12.5 || ReadPosRankSum < -8.0"
+
+# ----------------------------------------------------------------------
+# Step 09: Retain PASS variants
+# Preserve VCF headers and retain records whose FILTER column (column 7) is PASS. Compress the resulting VCF.
+# ----------------------------------------------------------------------
+zcat all_raw_gatkfilter.vcf.gz |awk '$0~/#/ || ($7 =="PASS"){print $0}' |gzip - > all.raw.PASS.vcf.gz
+
+# ----------------------------------------------------------------------
+# Step 10: Filter variants with VCFtools
+# Retain biallelic variants with site QUAL >= 25, genotype call rate >= 90% (at most 10% missing), and minor allele frequency >= 0.05. 
+# ----------------------------------------------------------------------
+vcftools --gzvcf all_raw_PASS.vcf.gz --recode --recode-INFO-all --stdout --minQ 25 --max-missing 0.9 --maf 0.05 --min-alleles 2 --max-alleles 2 | gzip - > all_cleanvariants.vcf.gz
+
+# ----------------------------------------------------------------------
+# Step 11: Extract SNPs
+# Remove indels using VCFtools to obtain a SNP dataset for downstream analyses. Preserve INFO fields and compress the output.
+# ----------------------------------------------------------------------
+vcftools --remove-indels --recode --recode-INFO-all --gzvcf all_cleanvariants.vcf.gz --stdout |gzip - >all_snps.vcf.gz
+
+# ----------------------------------------------------------------------
+# Step 12: Linkage disequilibrium pruning
+# Use PLINK to identify approximately independent variants with a 10 kb sliding window, a step of 10 variants, and an r-squared threshold of 0.2. Allow nonstandard chromosomes and assign missing IDs using chromosome and position.
+
+# ----------------------------------------------------------------------
+plink --vcf maf0.05_maxmissing0.9_snps.vcf.gz --indep-pairwise 10kb 10 0.2 --out ld \
+--allow-extra-chr --double-id --set-missing-var-ids @:#
+plink --vcf all_snps.vcf.gz --make-bed --extract ld.prune.in \
+--out all_LDfiltered --recode vcf-iid --double-id --keep-allele-order --allow-extra-chr --set-missing-var-ids @:#
